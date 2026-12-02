@@ -32,6 +32,8 @@ export function connectRealtime(onstatus) {
     let connectionTimer;
     let lastMessage = Date.now();
     let retryDelay = 1000;
+    let noticeTimer;
+    let pendingEntries = [];
 
     function close() {
         clearInterval(heartbeat);
@@ -48,6 +50,26 @@ export function connectRealtime(onstatus) {
             peer = null;
         }
     }
+
+    function notify(entry) {
+        pendingEntries.push(entry);
+        if (noticeTimer) {return;}
+        noticeTimer = setTimeout(() => {
+            if (pendingEntries.length <= 3) {
+                for (const item of pendingEntries) {
+                    showNotice(
+                        `${ACTION_LABELS[item.action]} студент ${item.fullName} (${item.isuId}). Пользователь: ${item.username}`
+                    );
+                }
+            } else {
+                showNotice(
+                    `Изменений в списке студентов: ${pendingEntries.length}`
+                );
+            }
+            pendingEntries = [];
+            noticeTimer = null;
+        }, 2000);
+}
 
     function refreshPages() {
         clearTimeout(updateTimer);
@@ -100,8 +122,7 @@ export function connectRealtime(onstatus) {
                 lastMessage = Date.now();
                 const message = JSON.parse(event.data);
                 if (message.type === "journal-entry") {
-                    const entry = message.entry;
-                    showNotice(`${ACTION_LABELS[entry.action]} студент ${entry.fullName} (${entry.isuId}). Пользователь: ${entry.username}`);
+                    notify(message.entry);
                     refreshPages();
                 }
             };
@@ -135,6 +156,7 @@ export function connectRealtime(onstatus) {
         stopped = true;
         clearTimeout(retryTimer);
         clearTimeout(updateTimer);
+        clearTimeout(noticeTimer);
         close();
     };
 }

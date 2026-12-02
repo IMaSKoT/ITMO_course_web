@@ -16,11 +16,13 @@
             <RealtimeStatus />
         {/key}
     {/if}
-    {#if $notice}
-    <p class="notice-toast" class:error={$notice.isError}>
-        {$notice.text}
-    </p>
-    {/if}
+    <div class="notice-container">
+        {#each $notice as item (item)}
+            <p class="notice-toast" class:error={item.isError}>
+                {item.text}
+            </p>
+        {/each}
+    </div>
     {#if navigating.to}
     <div class="navigation-loader">
         <Loader />
