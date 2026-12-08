@@ -1,7 +1,9 @@
 import {invalidate} from "$app/navigation";
+import {writable} from "svelte/store";
 import {showNotice} from "./stores/notice.js";
 
 export const ACTION_LABELS = {CREATE: "Добавлен", UPDATE: "Изменён", DELETE: "Удалён"};
+export const realtimeEvent = writable(null);
 
 export async function refreshSession() {
     const response = await fetch("/session", {method: "POST"});
@@ -109,6 +111,7 @@ export function connectRealtime(onstatus) {
                 retryDelay = 1000;
                 lastMessage = Date.now();
                 onstatus("");
+                realtimeEvent.set({type: "connected"});
                 refreshPages();
                 heartbeat = setInterval(() => {
                     if (Date.now() - lastMessage > 45000) {
@@ -124,6 +127,8 @@ export function connectRealtime(onstatus) {
                 if (message.type === "journal-entry") {
                     notify(message.entry);
                     refreshPages();
+                } else if (message.type === "rag-progress") {
+                    realtimeEvent.set(message);
                 }
             };
             channel.onclose = retry;

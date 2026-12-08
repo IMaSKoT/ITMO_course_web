@@ -7,6 +7,7 @@
     {#if user}
         <div id="user-bar">
             <a href="/students" class="nav-link">Студенты</a>
+            <a href="/rag" class="nav-link">Объявления</a>
             {#if user.role === "ADMIN"}
                 <a href="/journal" class="nav-link">Журнал</a>
                 <a href="/transfer" class="nav-link">Импорт и экспорт</a>

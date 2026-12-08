@@ -562,6 +562,26 @@ td.actions button {
     margin: var(--space-lg) 0;
 }
 
+.rag-period {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.rag-answer,
+.rag-sources blockquote {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.rag-sources blockquote {
+    margin: 0;
+}
+
+.rag-sources li + li {
+    margin-top: 12px;
+}
+
 .notice-container {
     position: fixed;
     right: 20px;
