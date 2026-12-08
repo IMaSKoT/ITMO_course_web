@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import {verifyAnswer} from "../src/rag/answer.js";
 import {assembleSources} from "../src/rag/context.js";
+import {sourcesForQuestion} from "../src/rag/evidence.js";
 import {buildCorpus, loadCorpus} from "../src/rag/telegram.js";
 
 const DATE = "2026-12-01T10:00:00";
@@ -27,6 +28,17 @@ test("контекст дополняется соседними частями 
     })));
     assert.deepEqual([...sources.keys()], [20]);
     assert.deepEqual(sources.get(20).excerpts, ["Продам велосипед.", "Цена 5000 рублей."]);
+});
+
+test("в вопросе о продаже запрос покупателя не считается объявлением", () => {
+    const candidates = new Map([
+        [1, {excerpts: ["Хочу купить подставку за 200 рублей"]}],
+        [2, {excerpts: ["Есть такая на день"]}],
+        [3, {excerpts: ["Новая подставка для телефона. Цена 999 рублей"]}],
+        [4, {excerpts: ["Продам подставку. Писать в личку."]}],
+    ]);
+    assert.deepEqual([...sourcesForQuestion("Продавали ли подставку?", candidates).keys()], [3, 4]);
+    assert.equal(sourcesForQuestion("Продавали или покупали подставку?", candidates), candidates);
 });
 
 test("разбиение сохраняет дату, автора, ID и текст источников", () => {
@@ -79,14 +91,51 @@ test("ответ сохраняет частичные факты и отбра�
             {text: "Велосипед стоит 500 руб.", citations: [{id: 1, quote: "Покрышка за 500 руб."}]},
             {text: "Размер рамы 18 дюймов.", citations: [{id: 9, quote: "18 дюймов"}]},
         ],
-        missing: ["Размер рамы не указан."],
-    }, candidates);
+        missing: ["Размер рамы", "Мощность"],
+    }, candidates, "Сколько стоит велосипед, есть ли доставка и какой размер рамы?");
     assert.equal(result.answer, "Велосипед стоит 5000 руб.\nЕсть доставка по Вязьме.");
     assert.deepEqual(result.sources, [
         {id: 1, author: "Анна", date: DATE, quote: "велосипед за 5000 руб."},
         {id: 1, author: "Анна", date: DATE, quote: "Доставка по Вязьме"},
     ]);
-    assert.equal(result.missing[0], "Размер рамы не указан.");
+    assert.ok(result.missing.includes("размер рамы"));
+    assert.ok(!result.missing.includes("Мощность"));
+});
+
+test("дословная цитата должна подтверждать цену и нужную характеристику", () => {
+    const candidates = new Map([
+        [3, {author: "Анна", date: DATE, excerpts: ["Продам санки за 900 руб.", "Цена:\n1 200 ₽"]}],
+        [4, {author: "Анна", date: DATE, excerpts: ["Рама 18 дюймов, колёса 26 дюймов"]}],
+        [5, {author: "Анна", date: "2026-12-02T10:00:00", excerpts: ["Цена 5000 рублей"]}],
+    ]);
+    const answer = verifyAnswer({
+        facts: [
+            {text: "Санки стоят 500 рублей.", citations: [{id: 3, quote: "санки за 900 руб."}]},
+            {text: "Цена 200 ₽.", citations: [{id: 3, quote: "200 ₽"}]},
+            {text: "Цена 1200 ₽.", citations: [{id: 3, quote: "Цена: 1 200 ₽"}]},
+            {text: "Рама 26 дюймов.", citations: [{id: 4, quote: "колёса 26 дюймов"}]},
+            {text: "Рама 18 дюймов.", citations: [{id: 4, quote: "рама 18 дюймов"}]},
+            {text: "Цена 5000 рублей на 1 декабря 2026 года.", citations: [{id: 5, quote: "Цена 5000 рублей"}]},
+        ],
+        missing: [],
+    }, candidates);
+    assert.equal(answer.answer, "Цена 1200 ₽.\nРама 18 дюймов.");
+    assert.deepEqual(answer.sources.map(source => source.quote), ["Цена:\n1 200 ₽", "Рама 18 дюймов"]);
+});
+
+test("явная цена дополняет ответ о том же объявлении", () => {
+    const candidates = new Map([
+        [1, {author: "Анна", date: DATE, excerpts: ["Санки в хорошем состоянии. Цена: 500 руб."]}],
+    ]);
+    const result = {
+        facts: [{text: "Хорошее состояние.", citations: [{id: 1, quote: "в хорошем состоянии"}]}],
+        missing: ["сколько стоят"],
+    };
+    const answer = verifyAnswer(result, candidates, "В каком состоянии санки и сколько стоят?");
+    assert.equal(answer.answer, "Хорошее состояние.\nВ объявлении указана цена 500 руб.");
+    assert.deepEqual(answer.missing, []);
+    assert.equal(answer.sources[1].quote, "Цена: 500 руб.");
+    assert.equal(verifyAnswer(result, candidates, "В каком состоянии санки?").sources.length, 1);
 });
 
 test("при отсутствии проверяемых источников ответ сообщает об этом", () => {
