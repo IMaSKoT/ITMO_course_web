@@ -1,10 +1,8 @@
 import {HttpError} from "../http.js";
 import {chat, embed} from "./ollama.js";
-import {activeCollection, search} from "./qdrant.js";
+import {loadSources} from "./context.js";
+import {activeCollection} from "./qdrant.js";
 
-const MAX_SOURCES = 10;
-const MAX_EXCERPTS = 2;
-const MAX_CONTEXT_LENGTH = 6500;
 const MAX_QUESTION_LENGTH = 600;
 const NO_EVIDENCE = "В найденных сообщениях нет подтверждения для ответа.";
 const SEARCH_TASK = "Find Russian Telegram marketplace messages that provide evidence for the user's question.";
@@ -39,35 +37,6 @@ const ANSWER_FORMAT = {
         missing: {type: "array", maxItems: 5, items: {type: "string", maxLength: 200}},
     },
 };
-
-function candidateSources(points) {
-    const sources = new Map();
-    let length = 0;
-    for (const point of points) {
-        for (const source of point.payload?.sources ?? []) {
-            const existing = sources.get(source.id);
-            const excerpts = existing?.excerpts ?? [];
-            if (excerpts.some(text => text.includes(source.text))) {
-                continue;
-            }
-            const replace = excerpts.findIndex(text => source.text.includes(text));
-            const extra = source.text.length - (replace === -1 ? 0 : excerpts[replace].length);
-            if (length + extra > MAX_CONTEXT_LENGTH
-                || (!existing && sources.size >= MAX_SOURCES)
-                || (replace === -1 && excerpts.length >= MAX_EXCERPTS)) {
-                continue;
-            }
-            if (replace === -1) {
-                excerpts.push(source.text);
-            } else {
-                excerpts[replace] = source.text;
-            }
-            sources.set(source.id, {id: source.id, date: source.date, author: source.author, excerpts});
-            length += extra;
-        }
-    }
-    return sources;
-}
 
 function matchCitation(item, candidates) {
     const source = candidates.get(item?.id);
@@ -110,15 +79,15 @@ export async function answerQuestion(value) {
     if (!question || question.length > MAX_QUESTION_LENGTH) {
         throw new HttpError(422, `Введите вопрос длиной от 1 до ${MAX_QUESTION_LENGTH} символов`);
     }
-    if (!await activeCollection()) {
+    const collection = await activeCollection();
+    if (!collection) {
         throw new HttpError(409, "Индекс ещё не создан. Попросите администратора запустить индексацию");
     }
     const [vector] = await embed([`Instruct: ${SEARCH_TASK}\nQuery: ${question}`]);
-    const points = await search(vector);
-    if (!points) {
+    const candidates = await loadSources(collection, vector, question);
+    if (!candidates) {
         throw new HttpError(409, "Индекс недоступен, попробуйте ещё раз");
     }
-    const candidates = candidateSources(points);
     if (candidates.size === 0) {
         return {answer: NO_EVIDENCE, missing: [], sources: []};
     }

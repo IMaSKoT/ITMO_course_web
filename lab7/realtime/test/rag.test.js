@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {verifyAnswer} from "../src/rag/answer.js";
+import {assembleSources} from "../src/rag/context.js";
 import {buildCorpus, loadCorpus} from "../src/rag/telegram.js";
 
 const DATE = "2026-12-01T10:00:00";
@@ -15,6 +16,18 @@ function message(id, text, fields = {}) {
 function exportData(messages) {
     return {name: "ВЯЗЬМА БАРАХОЛКА", messages};
 }
+
+test("контекст дополняется соседними частями найденного объявления", () => {
+    const first = {id: 20, author: "Анна", date: DATE, text: "Продам велосипед."};
+    const last = {...first, text: "Цена 5000 рублей."};
+    const unrelated = {...first, id: 21, text: "Продам самокат."};
+    const matches = new Map([[20, {...first, text: "Продам"}]]);
+    const sources = assembleSources(matches, [unrelated, first, last].map(source => ({
+        payload: {sources: [source]},
+    })));
+    assert.deepEqual([...sources.keys()], [20]);
+    assert.deepEqual(sources.get(20).excerpts, ["Продам велосипед.", "Цена 5000 рублей."]);
+});
 
 test("разбиение сохраняет дату, автора, ID и текст источников", () => {
     const first = "А".repeat(620);
