@@ -1,3 +1,5 @@
+x-ollama-image: &ollama-image ollama/ollama:0.40.18
+
 services:
   db:
     image: postgres:16
@@ -58,11 +60,49 @@ services:
       RTC_HOST: ${RTC_HOST:-127.0.0.1}
       RTC_PORT_MIN: ${RTC_PORT_MIN:-50000}
       RTC_PORT_MAX: ${RTC_PORT_MAX:-50020}
+      RAG_EXPORT_FILE: /app/telegram/result.json
+      QDRANT_URL: http://qdrant:6333
+      OLLAMA_URL: http://ollama:11434
+      RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      RAG_CHAT_MODEL: ${RAG_CHAT_MODEL:-qwen3:4b-instruct}
     ports:
       - "${RTC_PORT_MIN:-50000}-${RTC_PORT_MAX:-50020}:${RTC_PORT_MIN:-50000}-${RTC_PORT_MAX:-50020}/udp"
       - "${RTC_PORT_MIN:-50000}-${RTC_PORT_MAX:-50020}:${RTC_PORT_MIN:-50000}-${RTC_PORT_MAX:-50020}/tcp"
     volumes:
       - journal-data:/app/data
+      - ./data/telegram:/app/telegram:ro
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    volumes:
+      - qdrant-data:/qdrant/storage
+
+  ollama:
+    image: *ollama-image
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  ollama-models:
+    image: *ollama-image
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      RAG_CHAT_MODEL: ${RAG_CHAT_MODEL:-qwen3:4b-instruct}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        ollama show "$${RAG_EMBEDDING_MODEL}" || ollama pull "$${RAG_EMBEDDING_MODEL}"
+        ollama show "$${RAG_CHAT_MODEL}" || ollama pull "$${RAG_CHAT_MODEL}"
+    depends_on:
+      ollama:
+        condition: service_healthy
 
   nginx:
     image: nginx:1.28-alpine
@@ -78,3 +118,5 @@ services:
 volumes:
   db-data:
   journal-data:
+  qdrant-data:
+  ollama-data:
