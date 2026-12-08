@@ -58,16 +58,16 @@ services:
       ALLOWED_ORIGIN: http://localhost:${FRONTEND_PORT:-3000}
       DATA_DIR: /app/data
       RTC_HOST: ${RTC_HOST:-127.0.0.1}
-      RTC_PORT_MIN: ${RTC_PORT_MIN:-50000}
-      RTC_PORT_MAX: ${RTC_PORT_MAX:-50020}
+      RTC_PORT_MIN: ${RTC_PORT_MIN:-45000}
+      RTC_PORT_MAX: ${RTC_PORT_MAX:-45020}
       RAG_EXPORT_FILE: /app/telegram/result.json
       QDRANT_URL: http://qdrant:6333
       OLLAMA_URL: http://ollama:11434
       RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-qwen3-embedding:0.6b}
       RAG_CHAT_MODEL: ${RAG_CHAT_MODEL:-qwen3:4b-instruct}
     ports:
-      - "${RTC_PORT_MIN:-50000}-${RTC_PORT_MAX:-50020}:${RTC_PORT_MIN:-50000}-${RTC_PORT_MAX:-50020}/udp"
-      - "${RTC_PORT_MIN:-50000}-${RTC_PORT_MAX:-50020}:${RTC_PORT_MIN:-50000}-${RTC_PORT_MAX:-50020}/tcp"
+      - "127.0.0.1:${RTC_PORT_MIN:-45000}-${RTC_PORT_MAX:-45020}:${RTC_PORT_MIN:-45000}-${RTC_PORT_MAX:-45020}/udp"
+      - "127.0.0.1:${RTC_PORT_MIN:-45000}-${RTC_PORT_MAX:-45020}:${RTC_PORT_MIN:-45000}-${RTC_PORT_MAX:-45020}/tcp"
     volumes:
       - journal-data:/app/data
       - ./data/telegram:/app/telegram:ro
@@ -107,7 +107,7 @@ services:
   nginx:
     image: nginx:1.28-alpine
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
