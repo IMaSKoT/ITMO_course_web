@@ -17,6 +17,10 @@ function isPending(job) {
     return job?.status === "queued" || job?.status === "running";
 }
 
+export function isIndexing() {
+    return isPending(latestJob);
+}
+
 function collectionName(job) {
     return "telegram-index-" + job.id;
 }
@@ -154,7 +158,7 @@ export async function enqueueJob(data) {
     if (from && to && from > to) {
         throw new HttpError(422, "Дата начала должна быть раньше даты окончания или совпадать с ней");
     }
-    if (queueing || isPending(latestJob)) {
+    if (queueing || isIndexing()) {
         throw new HttpError(409, "Индексация уже выполняется");
     }
     queueing = true;

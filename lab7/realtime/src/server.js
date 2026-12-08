@@ -71,8 +71,8 @@ await loadJournal();
 await loadJob();
 
 const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, "http://localhost");
     try {
+        const url = new URL(req.url, "http://localhost");
         await route(req, res, url);
     } catch (err) {
         if (res.headersSent) {
@@ -80,6 +80,8 @@ const server = http.createServer(async (req, res) => {
             res.destroy();
         } else if (err instanceof HttpError) {
             sendError(res, err.status, err.message, err.details);
+        } else if (err?.code === "ERR_INVALID_URL") {
+            sendError(res, 400, "Некорректный адрес запроса");
         } else {
             console.error(err);
             sendError(res, 500, "Внутренняя ошибка сервиса");

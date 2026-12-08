@@ -5,19 +5,27 @@ import {showNotice} from "./stores/notice.js";
 export const ACTION_LABELS = {CREATE: "Добавлен", UPDATE: "Изменён", DELETE: "Удалён"};
 export const realtimeEvent = writable(null);
 
-export async function refreshSession() {
-    const response = await fetch("/session", {method: "POST"});
-    if (!response.ok) {
-        throw new Error("Сессия истекла, войдите в систему заново");
+let refreshing;
+
+export function refreshSession() {
+    if (!refreshing) {
+        refreshing = fetch("/session", {method: "POST"}).then(response => {
+            if (!response.ok) {
+                throw new Error("Сессия истекла, войдите в систему заново");
+            }
+        }).finally(() => {
+            refreshing = null;
+        });
     }
+    return refreshing;
 }
 
 export async function realtimeRequest(path, options) {
     await refreshSession();
     const response = await fetch("/realtime" + path, options);
-    const data = await response.json();
-    if (!response.ok) {
-        const error = new Error(data.error?.message ?? "Сервис реального времени недоступен");
+    const data = await response.json().catch(() => undefined);
+    if (!response.ok || data === undefined) {
+        const error = new Error(data?.error?.message ?? "Сервис реального времени недоступен");
         error.status = response.status;
         throw error;
     }
@@ -71,7 +79,7 @@ export function connectRealtime(onstatus) {
             pendingEntries = [];
             noticeTimer = null;
         }, 2000);
-}
+    }
 
     function refreshPages() {
         clearTimeout(updateTimer);

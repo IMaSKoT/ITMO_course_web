@@ -3,7 +3,7 @@ import {mkdtemp, rmdir, unlink, writeFile} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import {verifyAnswer} from "../src/rag/answer.js";
+import {answerQuestion, verifyAnswer} from "../src/rag/answer.js";
 import {assembleSources} from "../src/rag/context.js";
 import {sourcesForQuestion} from "../src/rag/evidence.js";
 import {buildCorpus, loadCorpus} from "../src/rag/telegram.js";
@@ -142,4 +142,14 @@ test("при отсутствии проверяемых источников о
     const answer = verifyAnswer({facts: [{text: "Произвольный ответ"}], missing: []}, new Map());
     assert.match(answer.answer, /нет подтверждения/);
     assert.deepEqual(answer.sources, []);
+});
+
+test("первый запуск индексации отличается от отсутствия индекса", async t => {
+    t.mock.method(globalThis, "fetch", async () => Response.json({result: {aliases: []}}));
+    await assert.rejects(answerQuestion("Сколько стоит подставка?", true), {
+        status: 409, message: /Первая индексация ещё выполняется/,
+    });
+    await assert.rejects(answerQuestion("Сколько стоит подставка?"), {
+        status: 409, message: /Индекс ещё не создан/,
+    });
 });

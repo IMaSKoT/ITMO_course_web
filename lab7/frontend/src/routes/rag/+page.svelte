@@ -31,6 +31,9 @@
         if (next && (!job || next.createdAt > job.createdAt
             || (next.id === job.id && next.revision > job.revision))) {
             job = next;
+            if (next.status === "completed" && questionError?.status === 409) {
+                questionError = null;
+            }
         }
     }
 
@@ -68,7 +71,7 @@
                 body: JSON.stringify({question}),
             });
         } catch (err) {
-            questionError = err.message;
+            questionError = err;
         } finally {
             asking = false;
         }

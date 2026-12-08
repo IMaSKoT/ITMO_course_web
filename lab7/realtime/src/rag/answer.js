@@ -88,13 +88,16 @@ export function verifyAnswer(result, candidates, question = "") {
     return {answer: [...new Set(facts)].join("\n") || NO_EVIDENCE, missing: [...new Set(unanswered)], sources: [...sources.values()]};
 }
 
-export async function answerQuestion(value) {
+export async function answerQuestion(value, indexing = false) {
     const question = typeof value === "string" ? value.trim() : "";
     if (!question || question.length > MAX_QUESTION_LENGTH) {
         throw new HttpError(422, `Введите вопрос длиной от 1 до ${MAX_QUESTION_LENGTH} символов`);
     }
     const collection = await activeCollection();
     if (!collection) {
+        if (indexing) {
+            throw new HttpError(409, "Первая индексация ещё выполняется. Поиск станет доступен после завершения");
+        }
         throw new HttpError(409, "Индекс ещё не создан. Попросите администратора запустить индексацию");
     }
     const [vector] = await embed([`Instruct: ${SEARCH_TASK}\nQuery: ${question}`]);
