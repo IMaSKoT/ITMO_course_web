@@ -6,6 +6,8 @@ import {getJournalPage, loadJournal} from "./journal.js";
 import {receiveEvent} from "./events.js";
 import {exportCsv, getImport, importCsv} from "./transfer.js";
 import {acceptOffer, clientCount, startHeartbeat} from "./webrtc.js";
+import {loadJob} from "./rag/jobs.js";
+import {routeRag} from "./rag/routes.js";
 
 function readNumber(url, name, defaultValue, max) {
     const value = Number(url.searchParams.get(name) ?? defaultValue);
@@ -29,12 +31,17 @@ async function route(req, res, url) {
     if (!user) {
         throw new HttpError(401, "Нужно войти в систему");
     }
-    if (user.role !== "ADMIN") {
+    const rag = url.pathname.startsWith("/rag/");
+    if (!rag && user.role !== "ADMIN") {
         throw new HttpError(403, "Недостаточно прав для этой операции");
     }
     if (req.method === "POST" && req.headers.origin !== ALLOWED_ORIGIN
         && !req.headers.authorization?.startsWith("Bearer ")) {
         throw new HttpError(403, "Недопустимый источник запроса");
+    }
+    if (rag) {
+        await routeRag(req, res, url, user);
+        return;
     }
     if (key === "POST /import") {
         await importCsv(req, res, user);
@@ -61,6 +68,7 @@ async function route(req, res, url) {
 
 checkConfig();
 await loadJournal();
+await loadJob();
 
 const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
