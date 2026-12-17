@@ -21,9 +21,9 @@ export async function embed(texts) {
     return vectors;
 }
 
-export async function chat(system, content, format) {
+export async function chat(system, content, format, timeout = 180000) {
     const data = await request(OLLAMA_URL + "/api/chat", "Ollama", {
-        method: "POST", timeout: 180000, allowNotFound: true,
+        method: "POST", timeout, allowNotFound: true,
         body: {
             model: CHAT_MODEL, stream: false, format, truncate: false, shift: false,
             options: {temperature: 0, num_ctx: CHAT_CONTEXT, num_predict: MAX_ANSWER_TOKENS},

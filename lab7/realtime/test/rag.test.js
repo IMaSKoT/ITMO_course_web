@@ -83,7 +83,7 @@ test("две цитаты одного ID показывают сообщени�
                 assert.fail(url);
         }
     });
-    const result = await answerQuestion("Холодильник");
+    const result = await answerQuestion("В каком состоянии холодильник и есть ли доставка?");
     assert.deepEqual(offsets, [undefined, 3]);
     assert.deepEqual(sent, [{id: 20, date: "01.12.2026", excerpts: [title, price]}]);
     assert.equal(result.answer, "Продам холодильник\nРаботает тихо");

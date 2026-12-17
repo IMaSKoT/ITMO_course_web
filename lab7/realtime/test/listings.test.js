@@ -59,15 +59,13 @@ test("приоритет источников учитывает модель, �
     assert.deepEqual([...candidates.keys()], [3, 2, 4, 1]);
 });
 
-test("из 35 предложений в ответ попадает только факт модели, без дописок при пустом ответе или ошибке", async t => {
+function mockSearch(t, respond) {
     const points = Array.from({length: 60}, (_, index) => {
         const id = index + 1;
         const text = (id <= 25 ? "Куплю" : "Продам") + " холодильник за " + (1000 + id) + " ₽";
         return {payload: {sources: [{id, date: "2026-12-01", author: "Анна", text}]}};
     });
-    let response;
-    let query;
-    let sent;
+    const calls = {batches: []};
     t.mock.method(globalThis, "fetch", async (url, options) => {
         const body = options.body && JSON.parse(options.body);
         switch (new URL(url).pathname) {
@@ -78,43 +76,109 @@ test("из 35 предложений в ответ попадает только
             case "/collections/offers":
                 return Response.json({result: {payload_schema: {"sources[].text": {}}}});
             case "/collections/offers/points/query":
-                query = body;
+                calls.query = body;
                 return Response.json({result: {points: points.slice(0, body.limit)}});
             case "/collections/offers/points/scroll":
                 return Response.json({result: {points}});
             case "/api/chat":
-                sent = JSON.parse(body.messages[1].content).sources;
-                return Response.json(response);
+                const sent = JSON.parse(body.messages[1].content).sources;
+                calls.batches.push(sent.map(source => source.id));
+                return Response.json(respond(sent, body.format));
             default:
                 assert.fail(url);
         }
     });
+    return calls;
+}
+
+function decisions(t, decide) {
+    return mockSearch(t, (sent, format) => {
+        const keys = sent.map(({id}) => "id_" + id);
+        assert.deepEqual(format.required, keys);
+        assert.deepEqual(Object.keys(format.properties), keys);
+        assert.equal(format.additionalProperties, false);
+        assert.ok(keys.length <= 8);
+        const items = Object.fromEntries(sent.map(({id}) => ["id_" + id, decide(id)]));
+        return {message: {content: JSON.stringify(items)}};
+    });
+}
+
+function offer(id) {
+    return {text: "Холодильник за " + (1000 + id) + " ₽", quote: "холодильник за " + (1000 + id) + " ₽"};
+}
+
+test("по названию товара выводим все восемь проверенных объявлений и останавливаем поиск", async t => {
+    const calls = decisions(t, offer);
+    const answer = await answerQuestion("холодильник");
+    const ids = [26, 27, 28, 29, 30, 31, 32, 33];
+    assert.deepEqual(calls.batches, [ids]);
+    assert.deepEqual(answer.sources.map(source => source.id), ids);
+    assert.deepEqual(answer.answer.split("\n"), ids.map(id => offer(id).text));
+});
+
+test("после трёх подходящих объявлений добираем ещё пять только из ответов LLM", async t => {
+    const calls = decisions(t, id => {
+        if (id === 29) return offer(26);
+        if (id === 30) return {...offer(id), text: "Холодильник за 9000 ₽"};
+        return id < 29 || id >= 34 ? offer(id) : null;
+    });
+    const answer = await answerQuestion(QUESTION);
+    const ids = [26, 27, 28, 34, 35, 36, 37, 38];
+    assert.deepEqual(calls.batches.flat(), Array.from({length: 16}, (_, i) => i + 26));
+    assert.deepEqual(answer.sources.map(source => source.id), ids);
+    assert.deepEqual(answer.answer.split("\n"), ids.map(id => offer(id).text));
+});
+
+test("если подходящих меньше восьми, показываем все и не подставляем остальные", async t => {
+    const ids = [27, 34, 41];
+    decisions(t, id => ids.includes(id) ? offer(id) : null);
+    const answer = await answerQuestion("Покажи все холодильники");
+    assert.deepEqual(answer.sources.map(source => source.id), ids);
+    assert.deepEqual(answer.answer.split("\n"), ids.map(id => offer(id).text));
+});
+
+test("пропущенное решение по ID отличается от явного отказа модели", async t => {
+    mockSearch(t, () => ({message: {content: "{}"}}));
+    await assert.rejects(answerQuestion("холодильник"), {status: 502, message: /по каждому/});
+});
+
+test("когда модель отклонила все сообщения, сервер не подставляет объявления", async t => {
+    decisions(t, () => null);
+    const result = await answerQuestion("Холодильник");
+    assert.deepEqual(result.sources, []);
+    assert.match(result.answer, /нет подтверждения/);
+});
+
+test("из 35 предложений в ответ попадает только запрошенный один пример, без дописок при ошибке", async t => {
+    const question = "Покажи один холодильник";
+    let response;
+    const calls = mockSearch(t, () => response);
     const facts = [{text: "Холодильник за 1026 ₽", citations: [{id: 26, quote: "холодильник за 1026 ₽"}]}];
     response = {message: {content: JSON.stringify({facts, missing: []})}};
-    const answer = await answerQuestion(QUESTION);
-    assert.equal(query.limit, 100);
-    assert.ok(query.prefetch.some(item => item.query.text === "холодильник холодос"));
-    assert.equal(sent.length, 16);
-    assert.equal(sent[0].id, 26);
+    const answer = await answerQuestion(question);
+    assert.equal(calls.query.limit, 100);
+    assert.ok(calls.query.prefetch.some(item => item.query.text === "холодильник холодос"));
+    assert.equal(calls.batches[0].length, 16);
+    assert.equal(calls.batches[0][0], 26);
     assert.deepEqual(Object.keys(answer).sort(), ["answer", "missing", "questionTokens", "sources"]);
     assert.equal(answer.answer, facts[0].text);
     assert.deepEqual(answer.sources.map(item => item.id), [26]);
     assert.equal(answer.sources[0].quote, "«холодильник за 1026 ₽»\n\nСообщение целиком\nПродам холодильник за 1026 ₽");
     assert.deepEqual(answer.missing, []);
 
-    const entire = points[25].payload.sources[0].text;
+    const entire = "Продам холодильник за 1026 ₽";
     const wholeFact = {text: facts[0].text, citations: [{id: 26, quote: entire}]};
     response = {message: {content: JSON.stringify({facts: [wholeFact], missing: []})}};
-    const whole = await answerQuestion(QUESTION);
+    const whole = await answerQuestion(question);
     assert.equal(whole.sources[0].quote, entire);
 
     response = {message: {content: '{"facts":[],"missing":[]}'}};
-    const empty = await answerQuestion(QUESTION);
+    const empty = await answerQuestion(question);
     assert.equal(empty.answer, "В найденных сообщениях нет подтверждения для ответа.");
     assert.deepEqual(empty.sources, []);
 
     response = {done_reason: "length"};
-    await assert.rejects(answerQuestion(QUESTION), {status: 502, message: /лимит токенов/});
+    await assert.rejects(answerQuestion(question), {status: 502, message: /лимит токенов/});
     response = {message: {content: "invalid"}};
-    await assert.rejects(answerQuestion(QUESTION), {status: 502, message: /разобрать ответ/});
+    await assert.rejects(answerQuestion(question), {status: 502, message: /разобрать ответ/});
 });
