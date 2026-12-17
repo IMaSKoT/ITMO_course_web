@@ -99,7 +99,14 @@ test("из 35 предложений в ответ попадает только
     assert.deepEqual(Object.keys(answer).sort(), ["answer", "missing", "questionTokens", "sources"]);
     assert.equal(answer.answer, facts[0].text);
     assert.deepEqual(answer.sources.map(item => item.id), [26]);
+    assert.equal(answer.sources[0].quote, "«холодильник за 1026 ₽»\n\nСообщение целиком\nПродам холодильник за 1026 ₽");
     assert.deepEqual(answer.missing, []);
+
+    const entire = points[25].payload.sources[0].text;
+    const wholeFact = {text: facts[0].text, citations: [{id: 26, quote: entire}]};
+    response = {message: {content: JSON.stringify({facts: [wholeFact], missing: []})}};
+    const whole = await answerQuestion(QUESTION);
+    assert.equal(whole.sources[0].quote, entire);
 
     response = {message: {content: '{"facts":[],"missing":[]}'}};
     const empty = await answerQuestion(QUESTION);

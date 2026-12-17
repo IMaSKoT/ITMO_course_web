@@ -86,6 +86,26 @@ export function verifyAnswer(result, candidates, question = "") {
     };
 }
 
+// Страница выводит одно многострочное поле quote. Расширяем его только после проверки
+// фактов, чтобы текст за пределами контекста модели не мог подтвердить цитату.
+function displaySources(citations, selected) {
+    const messages = new Map();
+    for (const {id, author, date, quote} of citations) {
+        if (!messages.has(id)) {
+            messages.set(id, {id, author, date, quotes: []});
+        }
+        messages.get(id).quotes.push(quote);
+    }
+    return [...messages.values()].map(({id, author, date, quotes}) => {
+        const fullText = selected.get(id).fullText;
+        const snippets = quotes.filter(text => text !== fullText).map(text => `«${text}»`);
+        const quote = snippets.length
+            ? `${snippets.join("\n")}\n\nСообщение целиком\n${fullText}`
+            : fullText;
+        return {id, author, date, quote};
+    });
+}
+
 export async function answerQuestion(value, indexing = false) {
     const question = typeof value === "string" ? value.trim() : "";
     if (!question || question.length > MAX_QUESTION_LENGTH) {
@@ -111,5 +131,6 @@ export async function answerQuestion(value, indexing = false) {
     }
     const {content, selected} = prepareChat(SYSTEM_PROMPT, question, candidates);
     const result = await chat(SYSTEM_PROMPT, content, ANSWER_FORMAT);
-    return {...verifyAnswer(result, selected, question), questionTokens};
+    const verified = verifyAnswer(result, selected, question);
+    return {...verified, sources: displaySources(verified.sources, selected), questionTokens};
 }

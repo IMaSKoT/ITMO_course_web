@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {answerQuestion, verifyAnswer} from "../src/rag/answer.js";
+import {COLLECTION_ALIAS} from "../src/rag/config.js";
 import {assembleSources} from "../src/rag/context.js";
 import {sourcesForQuestion} from "../src/rag/evidence.js";
 import {buildCorpus, loadCorpus} from "../src/rag/telegram.js";
@@ -44,6 +45,52 @@ test("цена из третьего чанка попадает в контек
         missing: [],
     }, sources);
     assert.equal(result.answer, "Велосипед стоит 12 000 рублей.");
+});
+
+test("две цитаты одного ID показывают сообщение целиком, включая части вне контекста модели", async t => {
+    const title = "Продам холодильник. Работает тихо.".padEnd(800, "А");
+    const details = "Доставка по договорённости.".padEnd(700, "Б");
+    const price = "Цена 3500 рублей.".padEnd(400, "В");
+    const fullText = [title, details, price].join("\n");
+    const {fragments} = buildCorpus(exportData([message(20, fullText)]));
+    const points = fragments.map(({sources}, index) => ({id: index + 1, payload: {sources}}));
+    let sent;
+    const offsets = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        const body = options.body && JSON.parse(options.body);
+        switch (new URL(url).pathname) {
+            case "/aliases":
+                return Response.json({result: {aliases: [{alias_name: COLLECTION_ALIAS, collection_name: "long"}]}});
+            case "/api/embed":
+                return Response.json({embeddings: [[1, 0]]});
+            case "/collections/long":
+                return Response.json({result: {payload_schema: {"sources[].text": {}}}});
+            case "/collections/long/points/query":
+                return Response.json({result: {points: [points[0]]}});
+            case "/collections/long/points/scroll":
+                offsets.push(body.offset);
+                return Response.json({result: body.offset === undefined
+                    ? {points: points.slice(0, 2), next_page_offset: 3}
+                    : {points: points.slice(2), next_page_offset: null}});
+            case "/api/chat": {
+                sent = JSON.parse(body.messages[1].content).sources;
+                const facts = ["Продам холодильник", "Работает тихо", "Доставка по договорённости"].map(text => ({
+                    text, citations: [{id: 20, quote: text}],
+                }));
+                return Response.json({message: {content: JSON.stringify({facts, missing: []})}});
+            }
+            default:
+                assert.fail(url);
+        }
+    });
+    const result = await answerQuestion("Холодильник");
+    assert.deepEqual(offsets, [undefined, 3]);
+    assert.deepEqual(sent, [{id: 20, date: "01.12.2026", excerpts: [title, price]}]);
+    assert.equal(result.answer, "Продам холодильник\nРаботает тихо");
+    assert.deepEqual(result.sources, [{
+        id: 20, author: "Анна", date: DATE,
+        quote: "«Продам холодильник»\n«Работает тихо»\n\nСообщение целиком\n" + fullText,
+    }]);
 });
 
 test("найденный чанк остаётся первым, цены и прочие части сохраняют свой порядок без дублей", () => {

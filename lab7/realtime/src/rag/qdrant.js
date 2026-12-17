@@ -98,12 +98,19 @@ export async function search(name, vector, question, keywords) {
 }
 
 export async function readSourcePoints(name, ids) {
-    const data = await qdrant(`/collections/${name}/points/scroll`, {
-        method: "POST", allowNotFound: true,
-        body: {
-            filter: {must: [{key: "sources[0].id", match: {any: ids}}]},
-            limit: ids.length * 10, with_payload: true,
-        },
-    });
-    return data?.result.points ?? null;
+    const points = [];
+    let offset;
+    do {
+        const data = await qdrant(`/collections/${name}/points/scroll`, {
+            method: "POST", allowNotFound: true,
+            body: {
+                filter: {must: [{key: "sources[0].id", match: {any: ids}}]},
+                limit: ids.length * 10, offset, with_payload: true,
+            },
+        });
+        if (!data) return null;
+        points.push(...data.result.points);
+        offset = data.result.next_page_offset;
+    } while (offset != null);
+    return points;
 }

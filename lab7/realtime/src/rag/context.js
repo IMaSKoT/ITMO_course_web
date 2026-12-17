@@ -51,6 +51,7 @@ function collectExcerpts(match, parts, limit) {
 
 export function assembleSources(matches, points) {
     const parts = new Map();
+    // Scroll идёт по ID точек. При индексации они назначаются в порядке фрагментов сообщения.
     for (const point of points) {
         const source = point.payload?.sources?.[0];
         if (source && matches.has(source.id)) {
@@ -61,8 +62,9 @@ export function assembleSources(matches, points) {
     }
     const sources = new Map();
     for (const {id, date, author, text} of matches.values()) {
-        const excerpts = collectExcerpts(text, parts.get(id) ?? [], MAX_SOURCE_LENGTH);
-        sources.set(id, {id, date, author, excerpts});
+        const chunks = parts.get(id) ?? [text];
+        const excerpts = collectExcerpts(text, chunks, MAX_SOURCE_LENGTH);
+        sources.set(id, {id, date, author, excerpts, fullText: chunks.join("\n")});
     }
     return sources;
 }
