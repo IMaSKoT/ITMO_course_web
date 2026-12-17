@@ -130,8 +130,7 @@ test("ответ сохраняет частичные факты и отбра�
         {id: 1, author: "Анна", date: DATE, quote: "велосипед за 5000 руб."},
         {id: 1, author: "Анна", date: DATE, quote: "Доставка по Вязьме"},
     ]);
-    assert.ok(result.missing.includes("размер рамы"));
-    assert.ok(!result.missing.includes("Мощность"));
+    assert.deepEqual(result.missing, ["размер рамы"]);
 });
 
 test("дословная цитата должна подтверждать цену и нужную характеристику", () => {
@@ -155,7 +154,7 @@ test("дословная цитата должна подтверждать це
     assert.deepEqual(answer.sources.map(source => source.quote), ["Цена:\n1 200 ₽", "Рама 18 дюймов"]);
 });
 
-test("явная цена дополняет ответ о том же объявлении", () => {
+test("сервер не дописывает пропущенную моделью цену даже из того же объявления", () => {
     const candidates = new Map([
         [1, {author: "Анна", date: DATE, excerpts: ["Санки в хорошем состоянии. Цена: 500 руб."]}],
     ]);
@@ -164,10 +163,9 @@ test("явная цена дополняет ответ о том же объя�
         missing: ["сколько стоят"],
     };
     const answer = verifyAnswer(result, candidates, "В каком состоянии санки и сколько стоят?");
-    assert.equal(answer.answer, "Хорошее состояние.\nВ объявлении указана цена 500 руб.");
-    assert.deepEqual(answer.missing, []);
-    assert.equal(answer.sources[1].quote, "Цена: 500 руб.");
-    assert.equal(verifyAnswer(result, candidates, "В каком состоянии санки?").sources.length, 1);
+    assert.equal(answer.answer, result.facts[0].text);
+    assert.deepEqual(answer.missing, result.missing);
+    assert.deepEqual(answer.sources.map(item => item.quote), ["в хорошем состоянии"]);
 });
 
 test("при отсутствии проверяемых источников ответ сообщает об этом", () => {

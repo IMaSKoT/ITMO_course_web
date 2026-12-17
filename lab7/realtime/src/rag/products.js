@@ -66,21 +66,12 @@ export function productSearch(question) {
         for (const word of model) keywords.add(word);
         return {forms, model};
     });
-    function matchIndex(text) {
-        const words = new Map();
-        for (const match of text.toLowerCase().matchAll(/[\p{L}\d]+/gu)) {
-            if (!words.has(match[0])) words.set(match[0], match.index);
-        }
-        for (const {forms, model} of products) {
-            if (!model.every(word => words.has(word))) continue;
-            if (!forms.size) return words.get(model[0]);
-            for (const [word, index] of words) {
-                if (forms.has(word)) return index;
-            }
-        }
-        return -1;
+    function matches(text) {
+        const words = new Set(text.toLowerCase().match(/[\p{L}\d]+/gu));
+        return products.some(({forms, model}) => (!forms.size || !forms.isDisjointFrom(words))
+            && model.every(word => words.has(word)));
     }
-    return {keywords: [...keywords].join(" "), matchIndex};
+    return {keywords: [...keywords].join(" "), matches};
 }
 
 // Учитываем только текст после предыдущей суммы. У отдельной строки «Цена: ...»

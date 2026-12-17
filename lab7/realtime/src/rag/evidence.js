@@ -1,7 +1,6 @@
 import {matchesProduct, productBeforePrice, requestedProducts} from "./products.js";
 
 const PRICE = /(?<![\p{L}\p{N}.,])(\d+(?:[ \u00a0\u202f.,]\d{3})*(?:[.,]\d{1,2})?)(?:\s*(?:₽|руб(?:л(?:ей|я|ь))?\.?|р\.?)|([кk]|\s*тыс(?:яч[аи]?)?\.?))(?![\p{L}\d])/giu;
-const MAX_LISTINGS = 30;
 const MAX_CHAT_SOURCES = 16;
 const BIKE_SIZE = /(?<!\p{L})(рам(?:а|у|ы|е|ой)|кол[её]с(?:а|о|ам|ами|ах)?)(?!\p{L})[^\d\n.;,]{0,45}(\d{1,3}(?:[.,]\d{1,2})?)\s*(дюйм(?:а|ов)?|["″]|см|мм)(?!\p{L})/giu;
 const NUMERIC_DATE = /(?<![\d.])(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)/g;
@@ -11,7 +10,6 @@ const MONTHS = [
 ];
 const WRITTEN_DATE = new RegExp(`(?<!\\d)(\\d{1,2})\\s+(${MONTHS.join("|")})\\s+(\\d{4})(?!\\d)`, "giu");
 const PRICE_QUESTION = /(?<!\p{L})(?:цен(?:а|ы|у|е|ой|ам|ами|ах)?|стоимост[ьи]|сто(?:ит|ят|ил[аио]?)|поч[её]м|за\s+сколько|сколько\s+денег)(?!\p{L})/iu;
-const PRICE_LABEL = /(?<!\p{L})(?:цена|стоимость)\s*[:—–-]?\s*$/iu;
 const PRICE_CUE = /(?<!\p{L})(?:цена|стоимость|сто(?:ит|ят|ил[аио]?))\s*[:—–-]?\s*(?=\d)/giu;
 const SALE_QUESTION = /(?<!\p{L})(?:продаж\p{L}*|продавал\p{L}*|прода[её]т(?:ся)?|продают(?:ся)?|выставлял\p{L}*)(?!\p{L})/iu;
 const BUY_QUESTION = /(?<!\p{L})(?:покупал\p{L}*|купили|искал\p{L}*|арендовал\p{L}*|арендовать|хотел\p{L}*\s+купить)(?!\p{L})/iu;
@@ -140,10 +138,6 @@ export function hasPrice(text) {
     return !amounts(text).next().done;
 }
 
-export function asksPrice(text) {
-    return PRICE_QUESTION.test(text);
-}
-
 function isOffer({excerpts}) {
     return !excerpts.some(text => BUY_REQUEST.test(text))
         && excerpts.some(text => SALE_OFFER.test(text) || hasPrice(text) || LIKELY_PRICE.test(text));
@@ -160,14 +154,13 @@ export function sourcesForQuestion(question, candidates) {
 export function selectSources(question, matches, product) {
     const dates = statedDates(question);
     const buyers = BUY_QUESTION.test(question);
-    const preferPrice = asksPrice(question);
-    const listings = [];
+    const preferPrice = PRICE_QUESTION.test(question);
     const ranked = [];
     const seen = new Set();
     for (const [id, source] of sourcesForQuestion(question, matches)) {
         const {date, author, excerpts} = source;
         const onDate = !dates.size || dates.has(date.slice(0, 10));
-        const named = excerpts.some(text => product.matchIndex(text) >= 0);
+        const named = excerpts.some(product.matches);
         const offer = !buyers && isOffer(source);
         const normalized = excerpts.join(" ").replace(/\s+/gu, " ").trim().toLowerCase();
         const key = JSON.stringify([author, dates.size ? date.slice(0, 10) : "", normalized]);
@@ -177,36 +170,7 @@ export function selectSources(question, matches, product) {
         ranked.push({id, source, onDate, named, offer, priced});
     }
     ranked.sort((a, b) => b.onDate - a.onDate || b.named - a.named || b.offer - a.offer || b.priced - a.priced);
-    const candidates = new Map();
-    for (const {id, source, onDate, named, offer} of ranked) {
-        if (onDate && named && offer && listings.length < MAX_LISTINGS) listings.push(source);
-        if (candidates.size < MAX_CHAT_SOURCES) candidates.set(id, source);
-    }
-    return {candidates, listings};
-}
-
-export function completePrice(question, facts, citations, candidates) {
-    if (!asksPrice(question) || facts.some(hasPrice)) {
-        return null;
-    }
-    const ids = new Set(citations.map(citation => citation.id));
-    if (ids.size !== 1) {
-        return null;
-    }
-    const {id, author, date} = citations[0];
-    const prices = sourcePrices(candidates.get(id).excerpts);
-    if (new Set(prices.map(price => price.value)).size !== 1) {
-        return null;
-    }
-    const requested = requestedProducts(question);
-    for (const {excerpt, index, end, item} of prices) {
-        const label = excerpt.slice(0, index).match(PRICE_LABEL);
-        if (label && requestedPrice(item, requested)) {
-            const amount = excerpt.slice(index, end);
-            return {amount, source: {id, author, date, quote: label[0] + amount}};
-        }
-    }
-    return null;
+    return new Map(ranked.slice(0, MAX_CHAT_SOURCES).map(({id, source}) => [id, source]));
 }
 
 export function findQuote(excerpts, quote) {

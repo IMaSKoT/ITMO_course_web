@@ -3,7 +3,7 @@ import {chat, embed} from "./ollama.js";
 import {loadSources} from "./context.js";
 import {activeCollection} from "./qdrant.js";
 import {checkQuestion, prepareChat} from "./tokens.js";
-import {asksPrice, completePrice, findQuote, hasEvidence, selectSources} from "./evidence.js";
+import {findQuote, hasEvidence, selectSources} from "./evidence.js";
 import {productSearch} from "./products.js";
 
 const MAX_QUESTION_LENGTH = 600;
@@ -79,41 +79,11 @@ export function verifyAnswer(result, candidates, question = "") {
             sources.set(source.id + ":" + source.quote, source);
         }
     }
-    if (facts.length && facts.length < result.facts.length) {
-        missing.push("Часть ответа не удалось подтвердить точными цитатами.");
-    }
-    const listedPrice = completePrice(question, facts, [...sources.values()], candidates);
-    if (listedPrice) {
-        const {id, quote} = listedPrice.source;
-        facts.push(`В объявлении указана цена ${listedPrice.amount.replace(/\.$/, "")}.`);
-        sources.set(id + ":" + quote, listedPrice.source);
-    }
-    const unanswered = listedPrice ? missing.filter(item => !asksPrice(item)) : missing;
-    return {answer: [...new Set(facts)].join("\n") || NO_EVIDENCE, missing: [...new Set(unanswered)], sources: [...sources.values()]};
-}
-
-// Подборка состоит из текста самих сообщений. Цитаты к фактам модели остаются в sources.
-function listingLine({id, date, excerpts}, product) {
-    for (const excerpt of excerpts) {
-        const text = excerpt.replace(/\s+/gu, " ").trim();
-        const index = product.matchIndex(text);
-        if (index < 0) continue;
-        const start = index > 160 ? text.lastIndexOf(" ", index - 60) + 1 : 0;
-        const end = start + 240;
-        const snippet = (start ? "…" : "") + text.slice(start, end) + (text.length > end ? "…" : "");
-        const day = date.slice(0, 10).split("-").reverse().join(".");
-        return `• ${day} · №${id} — «${snippet}»`;
-    }
-}
-
-function withListings(result, listings, product) {
-    const cited = new Set(result.sources.map(source => source.id));
-    const extra = listings.filter(item => !cited.has(item.id));
-    if (!extra.length) return result;
-    const title = cited.size ? "Другие объявления по названию" : "Объявления по названию";
-    const heading = `${title} (${extra.length}). Дополнительные условия могут отличаться.`;
-    const lines = extra.map(item => listingLine(item, product));
-    return {...result, answer: [result.answer, "", heading, ...lines].join("\n")};
+    return {
+        answer: [...new Set(facts)].join("\n") || NO_EVIDENCE,
+        missing: [...new Set(missing)],
+        sources: [...sources.values()],
+    };
 }
 
 export async function answerQuestion(value, indexing = false) {
@@ -135,26 +105,11 @@ export async function answerQuestion(value, indexing = false) {
     if (!matches) {
         throw new HttpError(409, "Индекс недоступен, попробуйте ещё раз");
     }
-    const {candidates, listings} = selectSources(question, matches, product);
+    const candidates = selectSources(question, matches, product);
     if (candidates.size === 0) {
         return {answer: NO_EVIDENCE, missing: [], sources: [], questionTokens};
     }
     const {content, selected} = prepareChat(SYSTEM_PROMPT, question, candidates);
-    let verified;
-    try {
-        const result = await chat(SYSTEM_PROMPT, content, ANSWER_FORMAT);
-        verified = verifyAnswer(result, selected, question);
-        if (!verified.sources.length && listings.length) {
-            verified.answer = "Не удалось подтвердить точный ответ. Ниже можно посмотреть сами объявления.";
-        }
-    } catch (error) {
-        if (!listings.length || !(error instanceof HttpError) || ![502, 503].includes(error.status)) {
-            throw error;
-        }
-        verified = {
-            answer: `${error.message.replace(/\.$/, "")}. Ниже — результаты поиска без ответа модели.`,
-            sources: [], missing: [],
-        };
-    }
-    return {...withListings(verified, listings, product), questionTokens};
+    const result = await chat(SYSTEM_PROMPT, content, ANSWER_FORMAT);
+    return {...verifyAnswer(result, selected, question), questionTokens};
 }

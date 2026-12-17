@@ -15,7 +15,7 @@ function select(question, sources) {
     return selectSources(question, new Map(sources.map(item => [item.id, item])), productSearch(question));
 }
 
-test("предложения с разговорными ценами и без валюты видны отдельно от запросов покупателей", () => {
+test("предложения с разговорными ценами и без валюты идут в контекст раньше запросов покупателей", () => {
     const sources = [
         source(1, "Продам холодильник"),
         source(2, "Холодильник, пользовались год\n9000"),
@@ -28,10 +28,11 @@ test("предложения с разговорными ценами и без 
         source(9, "Продам   холодильник"),
     ];
     for (const question of [QUESTION, "Покажи список холодильников с ценами", "Холодос", "Где купить холодильник?"]) {
-        const {listings} = select(question, sources);
-        assert.deepEqual(listings.map(item => item.id).sort(), [1, 2, 3, 4, 5]);
+        const candidates = select(question, sources);
+        assert.deepEqual([...candidates.keys()].slice(0, 5).sort(), [1, 2, 3, 4, 5]);
+        assert.equal(candidates.has(9), false);
     }
-    assert.deepEqual(select("Кто хотел купить холодильник?", sources).listings, []);
+    assert.equal(select("Кто хотел купить холодильник?", sources).has(6), true);
     assert.equal(hasPrice("Холодильник, пользовались год\n9000"), false);
     assert.equal(hasPrice("Монитор 4K"), false);
     assert.equal(hasPrice("Пробег 50 тыс. км"), false);
@@ -48,17 +49,17 @@ test("тысячи в краткой записи подтверждают су�
     assert.equal(check("Стол за 3000 ₽").sources.length, 0);
 });
 
-test("подборка учитывает модель, дату и целые слова", () => {
-    const {listings} = select("Какие холодильники Indesit продавали 01.12.2026?", [
+test("приоритет источников учитывает модель, дату и целые слова", () => {
+    const candidates = select("Какие холодильники Indesit продавали 01.12.2026?", [
         source(1, "Продам холодильник Indesit", "2026-12-02"),
         source(2, "Продам холодильник Samsung"),
         source(3, "Продам холодильник Indesit"),
         source(4, "Продам холодильник IndesitPlus"),
     ]);
-    assert.deepEqual(listings.map(item => item.id), [3]);
+    assert.deepEqual([...candidates.keys()], [3, 2, 4, 1]);
 });
 
-test("после 25 покупателей остаются 30 объявлений, даже если модель вернула один факт или ответ оборвался", async t => {
+test("из 35 предложений в ответ попадает только факт модели, без дописок при пустом ответе или ошибке", async t => {
     const points = Array.from({length: 60}, (_, index) => {
         const id = index + 1;
         const text = (id <= 25 ? "Куплю" : "Продам") + " холодильник за " + (1000 + id) + " ₽";
@@ -96,16 +97,17 @@ test("после 25 покупателей остаются 30 объявлен�
     assert.equal(sent.length, 16);
     assert.equal(sent[0].id, 26);
     assert.deepEqual(Object.keys(answer).sort(), ["answer", "missing", "questionTokens", "sources"]);
-    assert.equal(answer.answer.split("\n").filter(line => line.startsWith("• ")).length, 29);
-    assert.match(answer.answer, /01\.12\.2026 · №55 — «Продам холодильник за 1055 ₽»/);
-    assert.doesNotMatch(answer.answer, /№26|Куплю/);
+    assert.equal(answer.answer, facts[0].text);
     assert.deepEqual(answer.sources.map(item => item.id), [26]);
-    for (const result of [{message: {content: '{"facts":[],"missing":[]}'}}, {done_reason: "length"}]) {
-        response = result;
-        const fallback = await answerQuestion(QUESTION);
-        assert.deepEqual(fallback.sources, []);
-        assert.equal(fallback.answer.split("\n").filter(line => line.startsWith("• ")).length, 30);
-        assert.match(fallback.answer, /№26 — «Продам холодильник за 1026 ₽»/);
-        assert.match(fallback.answer, /ниже/iu);
-    }
+    assert.deepEqual(answer.missing, []);
+
+    response = {message: {content: '{"facts":[],"missing":[]}'}};
+    const empty = await answerQuestion(QUESTION);
+    assert.equal(empty.answer, "В найденных сообщениях нет подтверждения для ответа.");
+    assert.deepEqual(empty.sources, []);
+
+    response = {done_reason: "length"};
+    await assert.rejects(answerQuestion(QUESTION), {status: 502, message: /лимит токенов/});
+    response = {message: {content: "invalid"}};
+    await assert.rejects(answerQuestion(QUESTION), {status: 502, message: /разобрать ответ/});
 });
