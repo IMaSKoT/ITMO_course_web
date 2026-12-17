@@ -3,7 +3,8 @@ import {chat, embed} from "./ollama.js";
 import {loadSources} from "./context.js";
 import {activeCollection} from "./qdrant.js";
 import {checkQuestion, prepareChat} from "./tokens.js";
-import {asksPrice, completePrice, findQuote, hasEvidence, sourcesForQuestion} from "./evidence.js";
+import {asksPrice, completePrice, findQuote, hasEvidence, selectSources} from "./evidence.js";
+import {productSearch} from "./products.js";
 
 const MAX_QUESTION_LENGTH = 600;
 const NO_EVIDENCE = "В найденных сообщениях нет подтверждения для ответа.";
@@ -16,7 +17,9 @@ const SYSTEM_PROMPT = [
     "Запрос «куплю» или предложение покупателя выкупить вещь не подтверждает продажу. Отметка «ПРОДАНО» подтверждает статус. Само объявление о продаже подтверждает, что вещь выставляли на дату сообщения.",
     "Сопоставляй дату из вопроса с полем date. Цены для разных дат указывай отдельными фактами. Данные разных товаров не смешивай.",
     "Если задана конкретная марка или модель, используй объявления, в которых она подтверждена. Похожие товары без указанной марки или модели пропусти.",
-    "Если вопрос о нескольких товарах или датах, разбери каждый отдельно. Для одного товара опирайся на самое подходящее объявление.",
+    "Для общего вопроса о товаре покажи до шести разных подходящих объявлений, по одному факту на каждый ID. Если просят один пример, дай один. Не повторяй одно объявление.",
+    "Пиши кратко. Сохраняй написание сумм из источника. Не добавляй валюту, если она не указана. Не выдавай число примеров за количество объявлений во всём чате.",
+    "В объявлениях «холодос» означает холодильник. Для нескольких товаров или дат разбери каждый отдельно.",
     "В missing перечисли только короткие названия запрошенных сведений, которых нет в сообщениях, например «Класс влагозащиты». Не дублируй подтверждённое. Если ничего подтвердить нельзя, верни пустой список facts.",
 ].join("\n");
 
@@ -89,6 +92,30 @@ export function verifyAnswer(result, candidates, question = "") {
     return {answer: [...new Set(facts)].join("\n") || NO_EVIDENCE, missing: [...new Set(unanswered)], sources: [...sources.values()]};
 }
 
+// Подборка состоит из текста самих сообщений. Цитаты к фактам модели остаются в sources.
+function listingLine({id, date, excerpts}, product) {
+    for (const excerpt of excerpts) {
+        const text = excerpt.replace(/\s+/gu, " ").trim();
+        const index = product.matchIndex(text);
+        if (index < 0) continue;
+        const start = index > 160 ? text.lastIndexOf(" ", index - 60) + 1 : 0;
+        const end = start + 240;
+        const snippet = (start ? "…" : "") + text.slice(start, end) + (text.length > end ? "…" : "");
+        const day = date.slice(0, 10).split("-").reverse().join(".");
+        return `• ${day} · №${id} — «${snippet}»`;
+    }
+}
+
+function withListings(result, listings, product) {
+    const cited = new Set(result.sources.map(source => source.id));
+    const extra = listings.filter(item => !cited.has(item.id));
+    if (!extra.length) return result;
+    const title = cited.size ? "Другие объявления по названию" : "Объявления по названию";
+    const heading = `${title} (${extra.length}). Дополнительные условия могут отличаться.`;
+    const lines = extra.map(item => listingLine(item, product));
+    return {...result, answer: [result.answer, "", heading, ...lines].join("\n")};
+}
+
 export async function answerQuestion(value, indexing = false) {
     const question = typeof value === "string" ? value.trim() : "";
     if (!question || question.length > MAX_QUESTION_LENGTH) {
@@ -103,15 +130,31 @@ export async function answerQuestion(value, indexing = false) {
         throw new HttpError(409, "Индекс ещё не создан. Попросите администратора запустить индексацию");
     }
     const [vector] = await embed([`Instruct: ${SEARCH_TASK}\nQuery: ${question}`]);
-    const matches = await loadSources(collection, vector, question);
+    const product = productSearch(question);
+    const matches = await loadSources(collection, vector, question, product.keywords);
     if (!matches) {
         throw new HttpError(409, "Индекс недоступен, попробуйте ещё раз");
     }
-    const candidates = sourcesForQuestion(question, matches);
+    const {candidates, listings} = selectSources(question, matches, product);
     if (candidates.size === 0) {
         return {answer: NO_EVIDENCE, missing: [], sources: [], questionTokens};
     }
     const {content, selected} = prepareChat(SYSTEM_PROMPT, question, candidates);
-    const result = await chat(SYSTEM_PROMPT, content, ANSWER_FORMAT);
-    return {...verifyAnswer(result, selected, question), questionTokens};
+    let verified;
+    try {
+        const result = await chat(SYSTEM_PROMPT, content, ANSWER_FORMAT);
+        verified = verifyAnswer(result, selected, question);
+        if (!verified.sources.length && listings.length) {
+            verified.answer = "Не удалось подтвердить точный ответ. Ниже можно посмотреть сами объявления.";
+        }
+    } catch (error) {
+        if (!listings.length || !(error instanceof HttpError) || ![502, 503].includes(error.status)) {
+            throw error;
+        }
+        verified = {
+            answer: `${error.message.replace(/\.$/, "")}. Ниже — результаты поиска без ответа модели.`,
+            sources: [], missing: [],
+        };
+    }
+    return {...withListings(verified, listings, product), questionTokens};
 }

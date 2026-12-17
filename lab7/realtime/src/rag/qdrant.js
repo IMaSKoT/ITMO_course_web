@@ -1,7 +1,7 @@
 import {COLLECTION_ALIAS, QDRANT_URL} from "./config.js";
 import {request} from "./request.js";
 
-const SEARCH_LIMIT = 20;
+const SEARCH_LIMIT = 100;
 const SCORE_THRESHOLD = 0.35;
 const TEXT_FIELD = "sources[].text";
 
@@ -76,17 +76,21 @@ export function publishCollection(name, previous) {
     return qdrant("/collections/aliases", {method: "POST", body: {actions}});
 }
 
-export async function search(name, vector, question) {
+export async function search(name, vector, question, keywords) {
     if (!await ensureTextIndex(name)) {
         return null;
+    }
+    const prefetch = [
+        {query: vector, limit: SEARCH_LIMIT, score_threshold: SCORE_THRESHOLD},
+        {query: {text: question}, using: TEXT_FIELD, limit: SEARCH_LIMIT},
+    ];
+    if (keywords && keywords !== question.toLowerCase()) {
+        prefetch.push({query: {text: keywords}, using: TEXT_FIELD, limit: SEARCH_LIMIT});
     }
     const data = await qdrant(`/collections/${name}/points/query`, {
         method: "POST", allowNotFound: true,
         body: {
-            prefetch: [
-                {query: vector, limit: SEARCH_LIMIT, score_threshold: SCORE_THRESHOLD},
-                {query: {text: question}, using: TEXT_FIELD, limit: SEARCH_LIMIT},
-            ],
+            prefetch,
             query: {fusion: "rrf"}, limit: SEARCH_LIMIT, with_payload: true,
         },
     });

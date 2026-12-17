@@ -1,9 +1,7 @@
 import {hasPrice} from "./evidence.js";
 import {activeCollection, readSourcePoints, search} from "./qdrant.js";
 
-const MAX_SOURCES = 8;
 const MAX_SOURCE_LENGTH = 1600;
-const MAX_CONTEXT_LENGTH = 6500;
 
 function matchedSources(points) {
     const matches = new Map();
@@ -11,9 +9,6 @@ function matchedSources(points) {
         for (const source of point.payload?.sources ?? []) {
             if (!matches.has(source.id)) {
                 matches.set(source.id, source);
-            }
-            if (matches.size === MAX_SOURCES) {
-                return matches;
             }
         }
     }
@@ -51,7 +46,7 @@ function collectExcerpts(match, parts, limit) {
             remaining -= extra;
         }
     }
-    return {excerpts, length: limit - remaining};
+    return excerpts;
 }
 
 export function assembleSources(matches, points) {
@@ -64,22 +59,16 @@ export function assembleSources(matches, points) {
             parts.set(source.id, texts);
         }
     }
-    let remaining = MAX_CONTEXT_LENGTH;
     const sources = new Map();
     for (const {id, date, author, text} of matches.values()) {
-        const limit = Math.min(MAX_SOURCE_LENGTH, remaining);
-        if (text.length > limit) {
-            continue;
-        }
-        const {excerpts, length} = collectExcerpts(text, parts.get(id) ?? [], limit);
+        const excerpts = collectExcerpts(text, parts.get(id) ?? [], MAX_SOURCE_LENGTH);
         sources.set(id, {id, date, author, excerpts});
-        remaining -= length;
     }
     return sources;
 }
 
-async function findSources(name, vector, question) {
-    const points = await search(name, vector, question);
+async function findSources(name, vector, question, keywords) {
+    const points = await search(name, vector, question, keywords);
     if (!points) {
         return null;
     }
@@ -91,11 +80,11 @@ async function findSources(name, vector, question) {
     return parts ? assembleSources(matches, parts) : null;
 }
 
-export async function loadSources(name, vector, question) {
-    const sources = await findSources(name, vector, question);
+export async function loadSources(name, vector, question, keywords) {
+    const sources = await findSources(name, vector, question, keywords);
     if (sources) {
         return sources;
     }
     const current = await activeCollection();
-    return current && current !== name ? findSources(current, vector, question) : null;
+    return current && current !== name ? findSources(current, vector, question, keywords) : null;
 }

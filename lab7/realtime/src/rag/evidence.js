@@ -1,6 +1,8 @@
 import {matchesProduct, productBeforePrice, requestedProducts} from "./products.js";
 
-const PRICE = /(?<![\p{L}\p{N}.,])(\d+(?:[ \u00a0\u202f.,]\d{3})*(?:[.,]\d{1,2})?)\s*(?:₽|руб(?:л(?:ей|я|ь))?\.?|р\.?)(?!\p{L})/giu;
+const PRICE = /(?<![\p{L}\p{N}.,])(\d+(?:[ \u00a0\u202f.,]\d{3})*(?:[.,]\d{1,2})?)(?:\s*(?:₽|руб(?:л(?:ей|я|ь))?\.?|р\.?)|([кk]|\s*тыс(?:яч[аи]?)?\.?))(?![\p{L}\d])/giu;
+const MAX_LISTINGS = 30;
+const MAX_CHAT_SOURCES = 16;
 const BIKE_SIZE = /(?<!\p{L})(рам(?:а|у|ы|е|ой)|кол[её]с(?:а|о|ам|ами|ах)?)(?!\p{L})[^\d\n.;,]{0,45}(\d{1,3}(?:[.,]\d{1,2})?)\s*(дюйм(?:а|ов)?|["″]|см|мм)(?!\p{L})/giu;
 const NUMERIC_DATE = /(?<![\d.])(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)/g;
 const MONTHS = [
@@ -8,13 +10,26 @@ const MONTHS = [
     "июля", "августа", "сентября", "октября", "ноября", "декабря",
 ];
 const WRITTEN_DATE = new RegExp(`(?<!\\d)(\\d{1,2})\\s+(${MONTHS.join("|")})\\s+(\\d{4})(?!\\d)`, "giu");
-const PRICE_QUESTION = /(?<!\p{L})(?:цен(?:а|ы|у|е|ой)|стоимост[ьи]|сто(?:ит|ят|ил[аио]?)|поч[её]м|за\s+сколько|сколько\s+денег)(?!\p{L})/iu;
+const PRICE_QUESTION = /(?<!\p{L})(?:цен(?:а|ы|у|е|ой|ам|ами|ах)?|стоимост[ьи]|сто(?:ит|ят|ил[аио]?)|поч[её]м|за\s+сколько|сколько\s+денег)(?!\p{L})/iu;
 const PRICE_LABEL = /(?<!\p{L})(?:цена|стоимость)\s*[:—–-]?\s*$/iu;
 const PRICE_CUE = /(?<!\p{L})(?:цена|стоимость|сто(?:ит|ят|ил[аио]?))\s*[:—–-]?\s*(?=\d)/giu;
-const SALE_QUESTION = /(?<!\p{L})(?:продавал\p{L}*|прода[её]тся|продают|выставлял\p{L}*)(?!\p{L})/iu;
-const BUY_QUESTION = /(?<!\p{L})(?:покупал\p{L}*|купить|купили|арендовал\p{L}*|арендовать)(?!\p{L})/iu;
-const SALE_OFFER = /(?<!\p{L})(?:продам|продаю|продан[оаы]?|прода[её]тся)(?!\p{L})/iu;
-const BUY_REQUEST = /(?<!\p{L})(?:куплю|купить|ищу|заберу|арендую|арендовать)(?!\p{L})/iu;
+const SALE_QUESTION = /(?<!\p{L})(?:продаж\p{L}*|продавал\p{L}*|прода[её]т(?:ся)?|продают(?:ся)?|выставлял\p{L}*)(?!\p{L})/iu;
+const BUY_QUESTION = /(?<!\p{L})(?:покупал\p{L}*|купили|искал\p{L}*|арендовал\p{L}*|арендовать|хотел\p{L}*\s+купить)(?!\p{L})/iu;
+const SALE_OFFER = /(?<!\p{L})(?<!не\s)(?:продам|продаю|продаём|продаем|продан[оаы]?|прода[её]тся|продаются|отдам)(?!\p{L})/iu;
+const BUY_REQUEST = /(?<!\p{L})(?:куплю|купить|ищу|заберу|арендую|арендовать|у кого|кто[- ]нибудь прода[её]т)(?!\p{L})/iu;
+// Сумма без валюты помогает найти объявление, но сама по себе не подтверждает цену в рублях.
+const LIKELY_PRICE = /(?<!\p{L})(?:за|цена|стоимость)\s*[:—–-]?\s*\d{2,6}(?=[.,!?\s]|$)|(?:^|\s[—–-])\s*\d{3,5}\s*$/imu;
+
+function* amounts(text) {
+    for (const match of text.matchAll(PRICE)) {
+        // «Монитор 4K» и «пробег 50 тыс. км» не задают цену.
+        if (match[2] && !/(?<!\p{L})(?:за|цена|стоимость|стоит|отдам)\s*[:—–-]?\s*$/iu.test(text.slice(0, match.index))
+            && !/^\s*(?:₽|руб)/iu.test(text.slice(match.index + match[0].length))) {
+            continue;
+        }
+        yield match;
+    }
+}
 
 function priceValue(value) {
     return Number(value
@@ -26,7 +41,7 @@ function priceValue(value) {
 function pricePairs(text) {
     let start = 0;
     const pairs = [];
-    for (const match of text.matchAll(PRICE)) {
+    for (const match of amounts(text)) {
         const prefix = text.slice(start, match.index);
         const end = match.index + match[0].length;
         start = end;
@@ -39,7 +54,7 @@ function pricePairs(text) {
                 start += after[0].length;
             }
         }
-        pairs.push({value: priceValue(match[1]), item, index: match.index, end});
+        pairs.push({value: priceValue(match[1]) * (match[2] ? 1000 : 1), item, index: match.index, end});
     }
     return pairs;
 }
@@ -122,20 +137,52 @@ export function hasEvidence(text, citations, question, candidates) {
 }
 
 export function hasPrice(text) {
-    return !text.matchAll(PRICE).next().done;
+    return !amounts(text).next().done;
 }
 
 export function asksPrice(text) {
     return PRICE_QUESTION.test(text);
 }
 
+function isOffer({excerpts}) {
+    return !excerpts.some(text => BUY_REQUEST.test(text))
+        && excerpts.some(text => SALE_OFFER.test(text) || hasPrice(text) || LIKELY_PRICE.test(text));
+}
+
 export function sourcesForQuestion(question, candidates) {
     if (!SALE_QUESTION.test(question) || BUY_QUESTION.test(question)) {
         return candidates;
     }
-    return new Map([...candidates].filter(([, source]) => source.excerpts.some(text =>
-        SALE_OFFER.test(text) || (!BUY_REQUEST.test(text) && hasPrice(text)),
-    )));
+    return new Map([...candidates].filter(([, source]) => isOffer(source)));
+}
+
+// Ограничиваем контекст только после отбора. Внутри каждой группы сохраняем порядок RRF.
+export function selectSources(question, matches, product) {
+    const dates = statedDates(question);
+    const buyers = BUY_QUESTION.test(question);
+    const preferPrice = asksPrice(question);
+    const listings = [];
+    const ranked = [];
+    const seen = new Set();
+    for (const [id, source] of sourcesForQuestion(question, matches)) {
+        const {date, author, excerpts} = source;
+        const onDate = !dates.size || dates.has(date.slice(0, 10));
+        const named = excerpts.some(text => product.matchIndex(text) >= 0);
+        const offer = !buyers && isOffer(source);
+        const normalized = excerpts.join(" ").replace(/\s+/gu, " ").trim().toLowerCase();
+        const key = JSON.stringify([author, dates.size ? date.slice(0, 10) : "", normalized]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const priced = preferPrice && excerpts.some(hasPrice);
+        ranked.push({id, source, onDate, named, offer, priced});
+    }
+    ranked.sort((a, b) => b.onDate - a.onDate || b.named - a.named || b.offer - a.offer || b.priced - a.priced);
+    const candidates = new Map();
+    for (const {id, source, onDate, named, offer} of ranked) {
+        if (onDate && named && offer && listings.length < MAX_LISTINGS) listings.push(source);
+        if (candidates.size < MAX_CHAT_SOURCES) candidates.set(id, source);
+    }
+    return {candidates, listings};
 }
 
 export function completePrice(question, facts, citations, candidates) {

@@ -63,7 +63,7 @@ test("отправляем только поместившиеся источн�
     const points = Array.from({length: 8}, (_, index) => ({
         payload: {sources: [{
             id: index + 1, date: "2026-12-01", author: "Анна",
-            text: "Подставка. Цена 999 рублей " + "⚿".repeat(780),
+            text: "Подставка №" + (index + 1) + ". Цена 999 рублей " + "⚿".repeat(780),
         }]},
     }));
     let sent;
