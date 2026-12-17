@@ -68,7 +68,7 @@ export function verifyAnswer(result, candidates, question = "") {
         const citations = Array.isArray(fact?.citations) && fact.citations.length <= 3
             ? fact.citations.map(item => matchCitation(item, candidates)) : [];
         if (!text || text.length > 300 || !citations.length || citations.some(item => !item)
-            || !hasEvidence(text, citations)) {
+            || !hasEvidence(text, citations, question, candidates)) {
             continue;
         }
         facts.push(text);
