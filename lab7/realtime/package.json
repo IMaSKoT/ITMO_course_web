@@ -12,6 +12,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@lenml/tokenizer-qwen3": "3.7.2",
     "werift": "0.28.0"
   }
 }

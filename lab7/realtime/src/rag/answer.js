@@ -2,6 +2,7 @@ import {HttpError} from "../http.js";
 import {chat, embed} from "./ollama.js";
 import {loadSources} from "./context.js";
 import {activeCollection} from "./qdrant.js";
+import {checkQuestion, prepareChat} from "./tokens.js";
 import {asksPrice, completePrice, findQuote, hasEvidence, sourcesForQuestion} from "./evidence.js";
 
 const MAX_QUESTION_LENGTH = 600;
@@ -93,6 +94,7 @@ export async function answerQuestion(value, indexing = false) {
     if (!question || question.length > MAX_QUESTION_LENGTH) {
         throw new HttpError(422, `Введите вопрос длиной от 1 до ${MAX_QUESTION_LENGTH} символов`);
     }
+    const questionTokens = checkQuestion(question);
     const collection = await activeCollection();
     if (!collection) {
         if (indexing) {
@@ -107,11 +109,9 @@ export async function answerQuestion(value, indexing = false) {
     }
     const candidates = sourcesForQuestion(question, matches);
     if (candidates.size === 0) {
-        return {answer: NO_EVIDENCE, missing: [], sources: []};
+        return {answer: NO_EVIDENCE, missing: [], sources: [], questionTokens};
     }
-    const sources = [...candidates.values()].map(({id, date, excerpts}) => ({
-        id, date: date.slice(0, 10).split("-").reverse().join("."), excerpts,
-    }));
-    const result = await chat(SYSTEM_PROMPT, {question, sources}, ANSWER_FORMAT);
-    return verifyAnswer(result, candidates, question);
+    const {content, selected} = prepareChat(SYSTEM_PROMPT, question, candidates);
+    const result = await chat(SYSTEM_PROMPT, content, ANSWER_FORMAT);
+    return {...verifyAnswer(result, selected, question), questionTokens};
 }

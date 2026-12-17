@@ -130,7 +130,9 @@
     <form onsubmit={ask}>
         <div>
             <label for="rag-question">Вопрос об объявлениях</label>
-            <textarea id="rag-question" bind:value={question} maxlength="600" rows="3" required disabled={asking}></textarea>
+            <textarea id="rag-question" bind:value={question} maxlength="600" rows="3" required disabled={asking}
+                aria-describedby="rag-limits"></textarea>
+            <small id="rag-limits">До 600 символов и 1024 токенов Qwen3</small>
         </div>
         <button type="submit" disabled={asking || !question.trim()}>Задать вопрос</button>
     </form>
@@ -139,6 +141,7 @@
         {#if asking}<Loader />{/if}
         {#if answer}
             <p class="rag-answer">{answer.answer}</p>
+            <small>Токенов Qwen3 в отправленном вопросе — {answer.questionTokens}</small>
             {#if answer.missing.length}
                 <h4>Каких сведений не хватает</h4>
                 <ul>
