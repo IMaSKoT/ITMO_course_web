@@ -1,3 +1,4 @@
+import {hasPrice} from "./evidence.js";
 import {activeCollection, readSourcePoints, search} from "./qdrant.js";
 
 const MAX_SOURCES = 8;
@@ -19,10 +20,23 @@ function matchedSources(points) {
     return matches;
 }
 
+function pricesFirst(parts) {
+    const priced = [];
+    const other = [];
+    for (const part of parts) {
+        if (hasPrice(part)) {
+            priced.push(part);
+        } else {
+            other.push(part);
+        }
+    }
+    return priced.concat(other);
+}
+
 function collectExcerpts(match, parts, limit) {
     const excerpts = [match];
     let remaining = limit - match.length;
-    for (const part of parts) {
+    for (const part of pricesFirst(parts)) {
         if (excerpts.some(excerpt => excerpt.includes(part))) {
             continue;
         }

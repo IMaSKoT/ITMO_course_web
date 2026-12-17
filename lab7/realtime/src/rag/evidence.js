@@ -57,6 +57,10 @@ export function hasEvidence(text, citations) {
         && bikeSizes(text).every(size => sizes.includes(size));
 }
 
+export function hasPrice(text) {
+    return priceValues(text).length > 0;
+}
+
 export function asksPrice(text) {
     return PRICE_QUESTION.test(text);
 }
@@ -66,12 +70,12 @@ export function sourcesForQuestion(question, candidates) {
         return candidates;
     }
     return new Map([...candidates].filter(([, source]) => source.excerpts.some(text =>
-        SALE_OFFER.test(text) || (!BUY_REQUEST.test(text) && priceValues(text).length > 0),
+        SALE_OFFER.test(text) || (!BUY_REQUEST.test(text) && hasPrice(text)),
     )));
 }
 
 export function completePrice(question, facts, citations, candidates) {
-    if (!asksPrice(question) || facts.some(text => priceValues(text).length)) {
+    if (!asksPrice(question) || facts.some(hasPrice)) {
         return null;
     }
     const ids = new Set(citations.map(citation => citation.id));

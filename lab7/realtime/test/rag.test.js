@@ -30,6 +30,38 @@ test("контекст дополняется соседними частями 
     assert.deepEqual(sources.get(20).excerpts, ["Продам велосипед.", "Цена 5000 рублей."]);
 });
 
+test("цена из третьего чанка попадает в контекст раньше второстепенного описания", () => {
+    const match = "Продам велосипед Stern. ".padEnd(800, "А");
+    const details = "Размер колёс 26 дюймов. ".padEnd(700, "Б");
+    const price = "Цена 12 000 рублей. ".padEnd(400, "В");
+    const {fragments} = buildCorpus(exportData([message(20, [match, details, price].join("\n"))]));
+    const points = fragments.map(({sources}) => ({payload: {sources}}));
+    const matches = new Map([[20, fragments[0].sources[0]]]);
+    const sources = assembleSources(matches, points);
+    assert.deepEqual(sources.get(20).excerpts, [match, price]);
+    const result = verifyAnswer({
+        facts: [{text: "Велосипед стоит 12 000 рублей.", citations: [{id: 20, quote: "Цена 12 000 рублей"}]}],
+        missing: [],
+    }, sources);
+    assert.equal(result.answer, "Велосипед стоит 12 000 рублей.");
+});
+
+test("найденный чанк остаётся первым, цены и прочие части сохраняют свой порядок без дублей", () => {
+    const match = {id: 20, date: DATE, text: "Продам велосипед Stern."};
+    const parts = ["Рама 18 дюймов.", "Велосипед 5000 ₽.", match.text, "Самовывоз.", "Замок 500 руб."];
+    const points = parts.map(text => ({payload: {sources: [{...match, text}]}}));
+    const sources = assembleSources(new Map([[20, match]]), points);
+    assert.deepEqual(sources.get(20).excerpts, [match.text, parts[1], parts[4], parts[0], parts[3]]);
+});
+
+test("слишком длинный чанк с ценой не вытесняет найденный и не мешает взять короткий", () => {
+    const match = {id: 20, date: DATE, text: "Велосипед Stern. ".padEnd(850, "А")};
+    const parts = ["Самовывоз.", "Цена 12 000 рублей. ".padEnd(800, "Б"), "Шлем 500 ₽."];
+    const points = parts.map(text => ({payload: {sources: [{...match, text}]}}));
+    const sources = assembleSources(new Map([[20, match]]), points);
+    assert.deepEqual(sources.get(20).excerpts, [match.text, parts[2], parts[0]]);
+});
+
 test("в вопросе о продаже запрос покупателя не считается объявлением", () => {
     const candidates = new Map([
         [1, {excerpts: ["Хочу купить подставку за 200 рублей"]}],
